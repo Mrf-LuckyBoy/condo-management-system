@@ -88,7 +88,8 @@ export type ReceiptData = {
 }
 
 const RECEIPT_STYLES = `
-  @page { size: A4; margin: 15mm; }
+  @page { size: auto; margin: 0 8mm; }
+  @page apartment { size: A4; margin: 0; }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
@@ -101,23 +102,9 @@ const RECEIPT_STYLES = `
   }
   .receipt {
     padding: 4mm 4mm;
-    max-width: 200mm;
+    width: 100%;
+    max-width: 180mm;
     margin: 0 auto;
-  }
-  /* Print-all pairs two receipts per printed page; single-print has no pair
-     wrapper so it just renders one receipt on one page. */
-  .receipt-pair {
-    page-break-after: always;
-    break-after: page;
-  }
-  .receipt-pair:last-of-type {
-    page-break-after: auto;
-    break-after: auto;
-  }
-  .receipt-pair .receipt + .receipt {
-    margin-top: 4mm;
-    padding-top: 4mm;
-    border-top: 1px dashed #999;
   }
   .receipt__title {
     text-align: center;
@@ -199,13 +186,49 @@ const RECEIPT_STYLES = `
   .apartment-bill__payment h2 { text-align: center; }
   @media print {
     html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .apartment-bill.page { width: 210mm; min-height: 297mm; margin: 0; padding: 20mm; box-shadow: none; break-after: page; }
-    .apartment-bill.page:last-child { break-after: auto; }
+    .receipt-sheet {
+      display: grid;
+      /* Leave room for fractional page-size rounding in Chromium. */
+      height: calc(100vh - 1px);
+      grid-auto-rows: minmax(0, 1fr);
+      break-inside: avoid;
+    }
+    .receipt-sheet--split { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+    .receipt-sheet:not(:last-child),
+    .apartment-bill.page:not(:last-child) { break-after: page; }
+    .receipt-slot {
+      display: grid;
+      align-items: safe center;
+    }
+    .receipt-slot + .receipt-slot { border-top: 1px dashed #999; }
+    .apartment-bill.page {
+      width: 100%;
+      max-width: 210mm;
+      min-height: 0;
+      margin: 0 auto;
+      box-shadow: none;
+    }
+    body:not(:has(.receipt-sheet)) .apartment-bill.page { page: apartment; }
+  }
+  @media print and (max-height: 9in) {
+    /* Short continuous forms have one receipt between perforations. */
+    .receipt-sheet {
+      display: block;
+      height: auto;
+      break-inside: auto;
+    }
+    .receipt-slot {
+      height: calc(100vh - 1px);
+      break-inside: avoid;
+    }
+    .receipt-slot + .receipt-slot {
+      border-top: 0;
+      break-before: page;
+    }
   }
 `
 
 function renderReceiptBody(data: ReceiptData): string {
-  if (data.billType === 'apartment') return renderApartmentReceiptBody(data)
   // buildingName kept on the type but not rendered — the receipt header is a
   // fixed juristic-person string per the printed template.
   const { bill, room, latestMeterLog, previousMeterLog } = data
@@ -334,21 +357,37 @@ function wrapReceiptDoc(bodyHtml: string, title: string): string {
 </html>`
 }
 
-export function buildReceiptHtml(data: ReceiptData): string {
-  const receiptNo = String(data.bill.id).padStart(3, '0')
-  return wrapReceiptDoc(renderReceiptBody(data), `ใบเสร็จ #${receiptNo}`)
+function renderReceiptSheet(first: ReceiptData, second?: ReceiptData, split = false): string {
+  return `<div class="receipt-sheet${split ? ' receipt-sheet--split' : ''}">
+    <div class="receipt-slot">${renderReceiptBody(first)}</div>
+    ${second ? `<div class="receipt-slot">${renderReceiptBody(second)}</div>` : ''}
+  </div>`
 }
 
-// Combined document containing every receipt, two per printed page.
-// The .receipt-pair wrapper controls the page-break boundary.
+export function buildReceiptHtml(data: ReceiptData): string {
+  const receiptNo = String(data.bill.id).padStart(3, '0')
+  const body = data.billType === 'apartment'
+    ? renderApartmentReceiptBody(data)
+    : renderReceiptSheet(data)
+  return wrapReceiptDoc(body, `ใบเสร็จ #${receiptNo}`)
+}
+
+// Standard receipts use half a sheet in batch print. Apartment bills use their own page.
 export function buildReceiptsHtml(items: ReceiptData[], title: string): string {
-  const pairs: string[] = []
-  for (let i = 0; i < items.length; i += 2) {
-    const first = renderReceiptBody(items[i])
-    const second = i + 1 < items.length ? renderReceiptBody(items[i + 1]) : ''
-    pairs.push(`<div class="receipt-pair">${first}${second}</div>`)
+  const pages: string[] = []
+  for (let i = 0; i < items.length; i++) {
+    const first = items[i]
+    if (first.billType === 'apartment') {
+      pages.push(renderApartmentReceiptBody(first))
+      continue
+    }
+
+    const next = items[i + 1]
+    const second = next?.billType === 'apartment' ? undefined : next
+    pages.push(renderReceiptSheet(first, second, true))
+    if (second) i++
   }
-  return wrapReceiptDoc(pairs.join('\n'), title)
+  return wrapReceiptDoc(pages.join('\n'), title)
 }
 
 // Renders the given HTML in a hidden iframe and pops the browser print dialog.
