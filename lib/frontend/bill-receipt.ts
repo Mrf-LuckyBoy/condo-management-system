@@ -64,14 +64,16 @@ function fmtDate(iso: string | null | undefined): string {
   return p ? `${p.d}-${p.m}-${p.y}` : ''
 }
 
-// Thai month + Buddhist Era (พ.ศ. = CE + 543).
-function fmtThaiMonth(iso: string | null | undefined): string {
+// Previous Thai calendar month + Buddhist Era (พ.ศ. = CE + 543).
+function fmtPreviousThaiMonth(iso: string | null | undefined): string {
   if (!iso) return ''
   const p = bangkokParts(iso)
   if (!p) return ''
-  const monthIdx = Number(p.m) - 1
-  const monthName = THAI_MONTHS[monthIdx] ?? p.m
-  const beYear = Number(p.y) + 543
+  const month = Number(p.m)
+  const isJanuary = month === 1
+  const monthName = THAI_MONTHS[isJanuary ? THAI_MONTHS.length - 1 : month - 2]
+  const year = isJanuary ? Number(p.y) - 1 : Number(p.y)
+  const beYear = year + 543
   return `${monthName} ${beYear}`
 }
 
@@ -253,7 +255,7 @@ function renderReceiptBody(data: ReceiptData): string {
   const monthlyUtility = (bill.maintain ?? 0)
   const grandTotal = subtotal + monthlyUtility
 
-  const monthLabel = fmtThaiMonth(bill.createdAt)
+  const monthLabel = fmtPreviousThaiMonth(bill.createdAt)
   const receiptNo = String(bill.id).padStart(3, '0')
   // Building prefix "80/" per the juristic-person's numbering scheme.
   const roomNo = room?.roomNumber != null ? `80/${room.roomNumber}` : ''
